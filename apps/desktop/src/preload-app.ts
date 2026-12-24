@@ -71,6 +71,7 @@ function createProductApi(): DshDesktopProductApi {
       get: () => ipcRenderer.invoke(DESKTOP_IPC.liveModeGet) as Promise<DesktopLiveModeState>,
       set: active => ipcRenderer.invoke(DESKTOP_IPC.liveModeSet, active) as Promise<DesktopLiveModeState>,
       toggle: () => ipcRenderer.invoke(DESKTOP_IPC.liveModeToggle) as Promise<DesktopLiveModeState>,
+      captureScreen: () => ipcRenderer.invoke(DESKTOP_IPC.liveCaptureScreen) as Promise<boolean>,
       subscribe(listener) {
         const handle = (_event: Electron.IpcRendererEvent, state: DesktopLiveModeState): void => { listener(state) }
         ipcRenderer.on(DESKTOP_IPC.liveModeChanged, handle)

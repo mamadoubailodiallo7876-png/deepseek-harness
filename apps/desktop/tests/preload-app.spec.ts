@@ -352,10 +352,12 @@ it('routes floating Live mode calls and subscriptions through the product bridge
   await api.liveMode.get()
   await api.liveMode.set(true)
   await api.liveMode.toggle()
+  await api.liveMode.captureScreen()
   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
     [DESKTOP_IPC.liveModeGet],
     [DESKTOP_IPC.liveModeSet, true],
     [DESKTOP_IPC.liveModeToggle],
+    [DESKTOP_IPC.liveCaptureScreen],
   ])
   const listener = vi.fn()
   const dispose = api.liveMode.subscribe(listener)

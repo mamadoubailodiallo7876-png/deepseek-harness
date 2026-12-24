@@ -56,6 +56,8 @@ export const DESKTOP_IPC = {
   liveModeSet: 'dsh-desktop:live-mode-set',
   liveModeToggle: 'dsh-desktop:live-mode-toggle',
   liveModeChanged: 'dsh-desktop:live-mode-changed',
+  liveCaptureScreen: 'dsh-desktop:live-capture-screen',
+  liveScreenshotCaptured: 'dsh-desktop:live-screenshot-captured',
 } as const
 
 /** Snapshot of the always-on-top compact floating Live overlay state. */
@@ -119,6 +121,7 @@ export interface DshDesktopProductApi {
     get(): Promise<DesktopLiveModeState>
     set(active: boolean): Promise<DesktopLiveModeState>
     toggle(): Promise<DesktopLiveModeState>
+    captureScreen(): Promise<boolean>
     subscribe(listener: (state: DesktopLiveModeState) => void): () => void
   }
   /**

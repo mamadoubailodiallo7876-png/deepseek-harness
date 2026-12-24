@@ -1,6 +1,6 @@
 import type { BrowserWindow, MenuItemConstructorOptions, Rectangle } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { computeLiveBounds, DEFAULT_LIVE_SHORTCUTS, DesktopLiveOverlay } from '../src/live-overlay.ts'
+import { computeBubbleBounds, computeLiveBounds, DEFAULT_LIVE_SHORTCUTS, DesktopLiveOverlay } from '../src/live-overlay.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { DesktopTray } from '../src/tray.ts'
 
@@ -137,6 +137,12 @@ describe('DesktopLiveOverlay', () => {
       width: 368,
       height: 268,
     })
+    expect(computeBubbleBounds({ x: 0, y: 0, width: 1920, height: 1080 })).toEqual({
+      x: 1920 - 204 - 18,
+      y: 1080 - 52 - 18,
+      width: 204,
+      height: 52,
+    })
   })
 
   it('registers the primary shortcut and falls back when unavailable', () => {
@@ -166,16 +172,20 @@ describe('DesktopLiveOverlay', () => {
     fw.setMaximized(true)
     const hideWindow = vi.fn(() => { fw.setVisible(false); fw.setFocused(false) })
     const onChange = vi.fn()
+    const onVisibilityChange = vi.fn()
     const overlay = new DesktopLiveOverlay({
       getWindow: () => fw.window,
       ensureWindow: () => fw.window,
       hideWindow,
       onChange,
+      onVisibilityChange,
     })
     overlay.registerShortcut()
 
     const entered = overlay.toggle()
     expect(entered).toEqual({ active: true, alwaysOnTop: true, shortcut: DEFAULT_LIVE_SHORTCUTS[0] })
+    expect(overlay.isPanelVisible()).toBe(true)
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(true)
     expect(fw.unmaximize).toHaveBeenCalledOnce()
     expect(fw.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
     expect(fw.setMinimumSize).toHaveBeenCalledWith(380, 440)

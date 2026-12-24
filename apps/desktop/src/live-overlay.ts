@@ -13,6 +13,9 @@ const LIVE_HEIGHT = 580
 const LIVE_MIN_WIDTH = 380
 const LIVE_MIN_HEIGHT = 440
 const LIVE_MARGIN = 16
+const BUBBLE_WIDTH = 204
+const BUBBLE_HEIGHT = 52
+const BUBBLE_MARGIN = 18
 const NORMAL_MIN_WIDTH = 520
 const NORMAL_MIN_HEIGHT = 600
 
@@ -26,8 +29,26 @@ export interface DesktopLiveOverlayOptions {
   readonly hideWindow: (window: BrowserWindow) => void
   /** Notify listeners whenever the Live floating mode state changes. */
   readonly onChange?: (state: DesktopLiveModeState) => void
+  /** Notify listeners whenever the Live panel visibility changes (used to toggle the floating bubble). */
+  readonly onVisibilityChange?: (visible: boolean) => void
   /** Ordered list of global shortcut accelerators to try registering. */
   readonly shortcuts?: readonly string[]
+}
+
+/**
+ * Compute bottom-right floating bubble pill bounds inside a display work area.
+ * @param workArea - Usable bounds of the target display.
+ * @returns Pill bounds anchored at the bottom-right corner with safety margin.
+ */
+export function computeBubbleBounds(workArea: Rectangle): Rectangle {
+  const width = Math.min(BUBBLE_WIDTH, Math.max(1, workArea.width - BUBBLE_MARGIN * 2))
+  const height = Math.min(BUBBLE_HEIGHT, Math.max(1, workArea.height - BUBBLE_MARGIN * 2))
+  return {
+    x: workArea.x + Math.max(0, workArea.width - width - BUBBLE_MARGIN),
+    y: workArea.y + Math.max(0, workArea.height - height - BUBBLE_MARGIN),
+    width,
+    height,
+  }
 }
 
 /**
@@ -92,6 +113,15 @@ export class DesktopLiveOverlay {
   }
 
   /**
+   * Read whether the floating Live panel is currently visible.
+   * @returns True when Live mode is active and the primary window is visible.
+   */
+  isPanelVisible(): boolean {
+    const window = this.options.getWindow()
+    return this.active && window !== undefined && !window.isDestroyed() && window.isVisible()
+  }
+
+  /**
    * Enter or exit compact always-on-top floating mode, restoring saved bounds on exit.
    * @param active - True to enter floating Live mode; false to restore normal workspace geometry.
    * @returns Updated floating Live overlay state.
@@ -122,6 +152,7 @@ export class DesktopLiveOverlay {
       this.active = true
       this.alwaysOnTop = true
       this.notify()
+      this.options.onVisibilityChange?.(true)
       return this.state()
     }
     const window = this.options.getWindow()
@@ -141,6 +172,7 @@ export class DesktopLiveOverlay {
     this.active = false
     this.alwaysOnTop = false
     this.notify()
+    this.options.onVisibilityChange?.(false)
     return this.state()
   }
 
@@ -159,6 +191,7 @@ export class DesktopLiveOverlay {
       && window.isFocused()
     ) {
       this.options.hideWindow(window)
+      this.options.onVisibilityChange?.(false)
       return this.state()
     }
     return this.setActive(true)

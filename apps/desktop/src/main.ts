@@ -15,6 +15,8 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  ClipboardItem,
+  desktopCapturer,
   dialog,
   ipcMain,
   Menu,
@@ -22,6 +24,7 @@ import {
   nativeImage,
   nativeTheme,
   protocol,
+  screen,
   session,
   shell,
   type IpcMainEvent,
@@ -74,7 +77,7 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
 import { DesktopTray } from './tray.ts'
-import { DesktopLiveOverlay } from './live-overlay.ts'
+import { computeBubbleBounds, DesktopLiveOverlay } from './live-overlay.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
 let appImageWork = Promise.resolve()
@@ -495,6 +498,11 @@ async function main(): Promise<void> {
   let policyAuth: DesktopPolicyTestAuth | undefined
   let tray: DesktopTray | undefined
   let liveOverlay: DesktopLiveOverlay | undefined
+  let bubbleWindow: BrowserWindow | undefined
+  const disposeBubble = (): void => {
+    if (bubbleWindow !== undefined && !bubbleWindow.isDestroyed()) bubbleWindow.destroy()
+    bubbleWindow = undefined
+  }
   /**
    * The operating system is ending the session: the quit skips its confirmation. Windows sets it
    * on the definitive session-end message. macOS sets it on the power-off notification, which
@@ -1755,6 +1763,7 @@ async function main(): Promise<void> {
     backgroundNotice?.dispose()
     tray?.dispose()
     liveOverlay?.dispose()
+    disposeBubble()
     stopAccount?.()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
@@ -1779,6 +1788,7 @@ async function main(): Promise<void> {
       updateJournal?.action('quit-requested')
       tray?.dispose()
       liveOverlay?.dispose()
+      disposeBubble()
       updateDialog.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.
@@ -1798,6 +1808,60 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
+  const bubblePreload = fileURLToPath(new URL('./preload-live-bubble.cjs', import.meta.url))
+  const ensureBubbleWindow = (): BrowserWindow => {
+    if (bubbleWindow !== undefined && !bubbleWindow.isDestroyed()) return bubbleWindow
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    const bounds = computeBubbleBounds(display.workArea)
+    const bubble = new BrowserWindow({
+      ...bounds,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      alwaysOnTop: true,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: {
+        preload: bubblePreload,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+      },
+    })
+    bubble.setAlwaysOnTop(true, process.platform === 'win32' ? 'screen-saver' : 'floating')
+    if (process.platform !== 'win32') bubble.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    bubble.on('closed', () => {
+      if (bubbleWindow === bubble) bubbleWindow = undefined
+    })
+    void bubble.loadURL(`${SCHEME}://shell/live-bubble.html`).catch((error: unknown) => {
+      console.warn('desktop live bubble: load failed', error)
+    })
+    bubbleWindow = bubble
+    return bubble
+  }
+  const syncBubbleVisibility = (panelVisible: boolean): void => {
+    if (quitting || shuttingDown) return
+    if (panelVisible) {
+      if (bubbleWindow !== undefined && !bubbleWindow.isDestroyed()) bubbleWindow.hide()
+      return
+    }
+    const bubble = ensureBubbleWindow()
+    if (!bubble.isDestroyed()) bubble.showInactive()
+  }
+  const isLiveSender = (event: IpcMainInvokeEvent): boolean => {
+    const sender = event.sender
+    const isMain = mainWindow !== undefined && !mainWindow.isDestroyed() && sender === mainWindow.webContents
+      && event.senderFrame === mainWindow.webContents.mainFrame
+    const isBubble = bubbleWindow !== undefined && !bubbleWindow.isDestroyed() && sender === bubbleWindow.webContents
+      && event.senderFrame === bubbleWindow.webContents.mainFrame
+    return isMain || isBubble
+  }
   liveOverlay = new DesktopLiveOverlay({
     getWindow: () => mainWindow,
     ensureWindow: () => {
@@ -1812,8 +1876,10 @@ async function main(): Promise<void> {
         mainWindow.webContents.send(DESKTOP_IPC.liveModeChanged, state)
       }
     },
+    onVisibilityChange: (visible) => { syncBubbleVisibility(visible) },
   })
   liveOverlay.registerShortcut()
+  syncBubbleVisibility(false)
   ipcMain.handle(DESKTOP_IPC.liveModeGet, (event) => {
     assertMainApplication(event)
     return liveOverlay?.state() ?? { active: false, alwaysOnTop: false, shortcut: null }
@@ -1824,10 +1890,41 @@ async function main(): Promise<void> {
     return liveOverlay?.setActive(active) ?? { active: false, alwaysOnTop: false, shortcut: null }
   })
   ipcMain.handle(DESKTOP_IPC.liveModeToggle, (event) => {
-    assertMainApplication(event)
+    if (!isLiveSender(event)) throw new Error('desktop live overlay: rejected sender')
     return liveOverlay?.toggle() ?? { active: false, alwaysOnTop: false, shortcut: null }
   })
-  app.on('will-quit', () => { liveOverlay?.dispose() })
+  ipcMain.handle(DESKTOP_IPC.liveCaptureScreen, async (event) => {
+    if (!isLiveSender(event)) throw new Error('desktop live overlay: rejected sender')
+    const bubbleWasVisible = bubbleWindow !== undefined && !bubbleWindow.isDestroyed() && bubbleWindow.isVisible()
+    const mainWasVisible = mainWindow !== undefined && !mainWindow.isDestroyed() && mainWindow.isVisible()
+    if (bubbleWasVisible) bubbleWindow?.hide()
+    if (mainWasVisible) mainWindow?.hide()
+    await new Promise<void>((resolve) => { setTimeout(resolve, 140) })
+    try {
+      const targetDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 1600, height: 900 },
+      })
+      const match = sources.find(source => source.display_id === String(targetDisplay.id)) ?? sources[0]
+      if (match === undefined || match.thumbnail.isEmpty()) return false
+      const png = match.thumbnail.toPNG()
+      const bytes = new Uint8Array(png)
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })])
+      liveOverlay?.setActive(true)
+      await new Promise<void>((resolve) => { setTimeout(resolve, 80) })
+      if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(DESKTOP_IPC.liveScreenshotCaptured, bytes)
+      }
+      return true
+    } finally {
+      if (liveOverlay?.isPanelVisible() !== true && bubbleWasVisible) syncBubbleVisibility(false)
+    }
+  })
+  app.on('will-quit', () => {
+    liveOverlay?.dispose()
+    disposeBubble()
+  })
   if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
   const developmentPolicy = app.isPackaged ? undefined : process.env.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG
   const policyInput: unknown = app.isPackaged
