@@ -52,7 +52,18 @@ export const DESKTOP_IPC = {
   sharedTexture: 'dsh-desktop:shared-texture',
   sharedTextureImported: 'dsh-desktop:shared-texture-imported',
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
+  liveModeGet: 'dsh-desktop:live-mode-get',
+  liveModeSet: 'dsh-desktop:live-mode-set',
+  liveModeToggle: 'dsh-desktop:live-mode-toggle',
+  liveModeChanged: 'dsh-desktop:live-mode-changed',
 } as const
+
+/** Snapshot of the always-on-top compact floating Live overlay state. */
+export interface DesktopLiveModeState {
+  readonly active: boolean
+  readonly alwaysOnTop: boolean
+  readonly shortcut: string | null
+}
 
 /** Desktop release update state rendered by desktop-owned UI. */
 export type DesktopUpdatePreparationFailureKind = 'stop-failed' | 'tasks-unavailable' | 'fullscreen-timeout'
@@ -104,6 +115,12 @@ export interface DshDesktopProductApi {
   readonly fileDrag: DesktopFileDrag
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi
+  readonly liveMode: {
+    get(): Promise<DesktopLiveModeState>
+    set(active: boolean): Promise<DesktopLiveModeState>
+    toggle(): Promise<DesktopLiveModeState>
+    subscribe(listener: (state: DesktopLiveModeState) => void): () => void
+  }
   /**
    * Local machine description for the feedback questionnaire.
    * @returns `name=value` fields separated by `; `, with no hostname, user name, or serial number.

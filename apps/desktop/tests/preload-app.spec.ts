@@ -17,6 +17,7 @@ vi.mock('../src/preload-platform.ts', () => ({ markDocumentPlatform: vi.fn(), sy
 vi.mock('../src/preload-theme.ts', () => ({ syncNativeTheme: vi.fn() }))
 vi.mock('../src/preload-caption.ts', () => ({ installWorkspaceCaption: vi.fn() }))
 vi.mock('../src/preload-mandatory-overlay.ts', () => ({ installMandatoryUpdateOverlay: vi.fn() }))
+vi.mock('../src/preload-live-overlay.ts', () => ({ installLiveOverlayBar: vi.fn() }))
 
 beforeEach(() => {
   vi.stubGlobal('process', { ...process, isMainFrame: true })
@@ -342,4 +343,27 @@ it('exposes nightly confirmation separately from public channel selection', asyn
   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
     [DESKTOP_IPC.updatesChannelSet, 'develop'], [DESKTOP_IPC.updatesChannelUnlock],
   ])
+})
+
+it('routes floating Live mode calls and subscriptions through the product bridge', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  await api.liveMode.get()
+  await api.liveMode.set(true)
+  await api.liveMode.toggle()
+  expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
+    [DESKTOP_IPC.liveModeGet],
+    [DESKTOP_IPC.liveModeSet, true],
+    [DESKTOP_IPC.liveModeToggle],
+  ])
+  const listener = vi.fn()
+  const dispose = api.liveMode.subscribe(listener)
+  const handler = electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === DESKTOP_IPC.liveModeChanged)?.[1] as
+    (event: unknown, state: unknown) => void
+  const state = { active: true, alwaysOnTop: true, shortcut: 'Alt+Space' }
+  handler({}, state)
+  expect(listener).toHaveBeenCalledWith(state)
+  dispose()
+  expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.liveModeChanged, handler)
 })

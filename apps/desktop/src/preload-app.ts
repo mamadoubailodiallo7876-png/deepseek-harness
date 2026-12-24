@@ -4,12 +4,13 @@ import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/typ
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
+import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopLiveModeState, type DesktopUpdatePresentation } from './ipc.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import { syncNativeTheme } from './preload-theme.ts'
 import { installWorkspaceCaption } from './preload-caption.ts'
 import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
+import { installLiveOverlayBar } from './preload-live-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
 import { createSharedTextureClientExport } from './shared-texture/preload.ts'
@@ -66,6 +67,16 @@ function createProductApi(): DshDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.shortcutsChanged, handle) }
       },
     },
+    liveMode: {
+      get: () => ipcRenderer.invoke(DESKTOP_IPC.liveModeGet) as Promise<DesktopLiveModeState>,
+      set: active => ipcRenderer.invoke(DESKTOP_IPC.liveModeSet, active) as Promise<DesktopLiveModeState>,
+      toggle: () => ipcRenderer.invoke(DESKTOP_IPC.liveModeToggle) as Promise<DesktopLiveModeState>,
+      subscribe(listener) {
+        const handle = (_event: Electron.IpcRendererEvent, state: DesktopLiveModeState): void => { listener(state) }
+        ipcRenderer.on(DESKTOP_IPC.liveModeChanged, handle)
+        return () => { ipcRenderer.off(DESKTOP_IPC.liveModeChanged, handle) }
+      },
+    },
     textures: createSharedTextureClientExport(ipcRenderer),
     updates: {
       channels: {
@@ -107,6 +118,7 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
     else body.setAttribute('tabindex', previous)
   })
   installWorkspaceCaption()
+  installLiveOverlayBar()
   if (process.platform === 'win32') installMandatoryUpdateOverlay()
   contextBridge.exposeInMainWorld('__DSH_DIRECTORY_PICKER__', {
     pick: () => ipcRenderer.invoke(DESKTOP_IPC.directoryPick) as Promise<string | null>,

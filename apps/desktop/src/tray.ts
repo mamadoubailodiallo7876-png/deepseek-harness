@@ -10,6 +10,8 @@ export interface DesktopTrayOptions {
   readonly locale: () => DesktopLocale
   /** Show and focus the primary window. */
   readonly open: () => void
+  /** Toggle the always-on-top compact floating Live overlay when supported. */
+  readonly toggleLive?: () => void
   /** Request quit through the same confirmation as every other quit entry. */
   readonly quit: () => void
 }
@@ -34,6 +36,9 @@ export class DesktopTray {
     tray.setToolTip(messages.aboutProduct)
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: messages.openApplication, click: () => { this.options.open() } },
+      ...(this.options.toggleLive === undefined ? [] : [
+        { label: messages.toggleLiveOverlay, click: () => { this.options.toggleLive?.() } },
+      ]),
       { type: 'separator' },
       { label: messages.quitApplication, click: () => { this.options.quit() } },
     ]))

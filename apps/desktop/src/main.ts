@@ -74,6 +74,7 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
 import { DesktopTray } from './tray.ts'
+import { DesktopLiveOverlay } from './live-overlay.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
 let appImageWork = Promise.resolve()
@@ -493,6 +494,7 @@ async function main(): Promise<void> {
   let mandatoryUI: DesktopMandatoryUpdateWindow | undefined
   let policyAuth: DesktopPolicyTestAuth | undefined
   let tray: DesktopTray | undefined
+  let liveOverlay: DesktopLiveOverlay | undefined
   /**
    * The operating system is ending the session: the quit skips its confirmation. Windows sets it
    * on the definitive session-end message. macOS sets it on the power-off notification, which
@@ -1387,7 +1389,7 @@ async function main(): Promise<void> {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {
       tray = new DesktopTray({ iconPath: process.platform === 'linux' ? applicationIconPath : trayIconPath, locale: currentDesktopLocale,
-        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() } })
+        open: () => { focusPrimaryWindow() }, toggleLive: () => { liveOverlay?.toggle() }, quit: () => { app.quit() } })
     } catch (error) { console.warn('desktop tray: unavailable', error) }
   }
   if (process.platform === 'win32' || (process.platform === 'linux' && desktopSettings.linuxTrayEnabled && await hasLinuxTrayHost())) createDesktopTray()
@@ -1578,6 +1580,11 @@ async function main(): Promise<void> {
     window.webContents.on('did-navigate', () => {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
     })
+    window.webContents.on('did-finish-load', () => {
+      if (!window.isDestroyed() && liveOverlay !== undefined) {
+        window.webContents.send(DESKTOP_IPC.liveModeChanged, liveOverlay.state())
+      }
+    })
     window.webContents.on('render-process-gone', (_event, details) => {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
@@ -1747,6 +1754,7 @@ async function main(): Promise<void> {
     quitConfirmation.dispose()
     backgroundNotice?.dispose()
     tray?.dispose()
+    liveOverlay?.dispose()
     stopAccount?.()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
@@ -1770,6 +1778,7 @@ async function main(): Promise<void> {
       backgroundNotice?.dispose()
       updateJournal?.action('quit-requested')
       tray?.dispose()
+      liveOverlay?.dispose()
       updateDialog.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.
@@ -1789,6 +1798,36 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
+  liveOverlay = new DesktopLiveOverlay({
+    getWindow: () => mainWindow,
+    ensureWindow: () => {
+      if (mainWindow !== undefined && !mainWindow.isDestroyed()) return mainWindow
+      const created = createMainWindow()
+      void navigateMain(applicationUrl).catch((error: unknown) => { reportFatal(error, 'main') })
+      return created
+    },
+    hideWindow: (window) => { hideMainWindow(window) },
+    onChange: (state) => {
+      if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(DESKTOP_IPC.liveModeChanged, state)
+      }
+    },
+  })
+  liveOverlay.registerShortcut()
+  ipcMain.handle(DESKTOP_IPC.liveModeGet, (event) => {
+    assertMainApplication(event)
+    return liveOverlay?.state() ?? { active: false, alwaysOnTop: false, shortcut: null }
+  })
+  ipcMain.handle(DESKTOP_IPC.liveModeSet, (event, active: unknown) => {
+    assertMainApplication(event)
+    if (typeof active !== 'boolean') throw new Error('desktop live overlay: active must be a boolean')
+    return liveOverlay?.setActive(active) ?? { active: false, alwaysOnTop: false, shortcut: null }
+  })
+  ipcMain.handle(DESKTOP_IPC.liveModeToggle, (event) => {
+    assertMainApplication(event)
+    return liveOverlay?.toggle() ?? { active: false, alwaysOnTop: false, shortcut: null }
+  })
+  app.on('will-quit', () => { liveOverlay?.dispose() })
   if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
   const developmentPolicy = app.isPackaged ? undefined : process.env.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG
   const policyInput: unknown = app.isPackaged
